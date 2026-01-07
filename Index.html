@@ -1,0 +1,255 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Silvas Egypt - Chat & Rewards</title>
+<style>
+body{margin:0;background:#222;color:#fff;font-family:Arial}
+#topBar{display:flex;justify-content:space-between;padding:10px;background:#333;align-items:center}
+#resources span{margin-right:15px;font-weight:bold}
+#rewardButtons{margin:5px 0;display:flex;gap:5px;flex-wrap:wrap}
+#rewardButtons button{background:#ff9800;transition:0.3s;padding:6px 10px;}
+#rewardButtons button:hover{transform:scale(1.1)}
+#chat{height:50vh;overflow:auto;padding:10px;background:#111;margin:10px;border:1px solid #000}
+#form{display:flex;padding:10px;background:#333}
+#msg{flex:1;padding:8px;border:none;border-radius:4px}
+button{margin-left:5px;background:#4caf50;border:none;color:#fff;padding:8px 12px;border-radius:4px;cursor:pointer}
+.playerName{font-weight:bold;}
+#logoutBtn{background:#f44336;margin-left:10px}
+#loginContainer{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;}
+#loginContainer input{padding:10px;margin:5px;border-radius:4px;border:none;width:200px;}
+#loginContainer button{padding:10px;width:220px;border:none;border-radius:4px;background:#4caf50;color:#fff;margin-top:5px;cursor:pointer;}
+</style>
+</head>
+<body>
+
+<div id="loginContainer">
+  <h2>Login / Register</h2>
+  <input type="text" id="playerNameInput" placeholder="Enter your name">
+  <input type="password" id="playerPassInput" placeholder="Enter password">
+  <button onclick="login()">Start</button>
+</div>
+
+<div id="mainContent" style="display:none;">
+<div id="topBar">
+  <div id="resources">
+    <span id="gold">Gold: 0</span>
+    <span id="gems">Gems: 0</span>
+  </div>
+  <button id="logoutBtn" onclick="logout()">Logout</button>
+</div>
+
+<div id="rewardButtons">
+  <button id="dailyBtn" onclick="claimDaily()">🎁 الهدية اليومية</button>
+  <button id="spinBtn" onclick="spinWheel()">🎡 عجلة الحظ</button>
+  <button id="changeNameBtn" onclick="changeName()">✏️ تغيير الاسم (100 Gems)</button>
+  <button id="giveRoleBtn" onclick="giveRolePrompt()">🏅 منح رتبة</button>
+  <button id="removeRoleBtn" onclick="removeRole()">🗑️ شيل الرتبة</button>
+  <button id="giveGemsBtn" onclick="giveGemsPrompt()">💎 منح جواهر</button>
+  <button id="kickBtn" onclick="kickPlayerPrompt()">👢 طرد / 🕑 المدة</button>
+  <button id="muteBtn" onclick="mutePlayerPrompt()">🔇 كتم / 🕑 المدة</button>
+  <button id="clearChatBtn" onclick="clearChat()" style="display:none">🧹 مسح الشات</button>
+</div>
+
+<div id="chat"></div>
+<form id="form">
+<input id="msg" placeholder="Type your message">
+<button>Send</button>
+</form>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+
+<script>
+// ====== CONFIG ======
+const SECRET_CODE = "01221849553";
+const ROLE_COLORS = {Owner:"gold", ادمن:"red", مراقب:"gray", مرشد:"orange", Normal:"white"};
+const ROLE_CODES = { "01221849553":"Owner", "1111":"ادمن", "2222":"مراقب", "3333":"مرشد"};
+
+const firebaseConfig = {
+  apiKey: "AIzaSyB1iKAp4vwm1bzna1YbUDT1KzFR0TOLduk",
+  authDomain: "silvas-egypt.firebaseapp.com",
+  databaseURL: "https://silvas-egypt-default-rtdb.firebaseio.com",
+  projectId: "silvas-egypt"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const chat = document.getElementById("chat");
+const goldEl = document.getElementById("gold");
+const gemsEl = document.getElementById("gems");
+const msgInput = document.getElementById("msg");
+const form = document.getElementById("form");
+
+let gold=0, gems=0, lastDaily=0, lastSpin=0, playerName="", playerPass="", playerUID=""+Date.now();
+let playerRole="Normal";
+
+// ====== UTILS ======
+function getRole(){ return playerRole || "Normal"; }
+function setRole(role){ playerRole = role; db.ref("players/"+playerUID).update({role}); updateRoleButtons(); }
+function canGiveRole(){ return getRole()==="Owner" || getRole()==="ادمن"; }
+function canKickOrMute(){ return ["Owner","ادمن","مراقب"].includes(getRole()); }
+function canGiveCurrency(){ return getRole()==="Owner"; }
+
+// ====== LOGIN / REGISTER ======
+function login(){
+  const nameInput = document.getElementById("playerNameInput").value.trim();
+  const passInput = document.getElementById("playerPassInput").value.trim();
+  if(!nameInput||!passInput){alert("Enter name and password!"); return;}
+  playerPass = passInput;
+  db.ref("players").orderByChild("name").equalTo(nameInput).once("value").then(snap=>{
+    if(snap.exists()){
+      const data = Object.values(snap.val())[0];
+      const key = Object.keys(snap.val())[0];
+      if(data.password!==playerPass){alert("Wrong password!"); return;}
+      playerUID = key;
+      playerName = data.name;
+      gold = data.gold || 0; gems = data.gems || 0;
+      lastDaily = data.lastDaily || 0; lastSpin = data.lastSpin || 0;
+      playerRole = data.role || "Normal";
+      enterGame();
+    } else {
+      playerName = nameInput;
+      db.ref("players/"+playerUID).set({name:playerName,password:playerPass,gold:0,gems:0,lastDaily:0,lastSpin:0,role:"Normal"});
+      enterGame();
+    }
+  });
+}
+
+// ====== ENTER GAME ======
+function enterGame(){
+  document.getElementById("loginContainer").style.display="none";
+  document.getElementById("mainContent").style.display="block";
+  updateUI();
+  loadChat();
+  updateRoleButtons();
+  addSystemMessage("Silvas Egypt : Welcome to the game");
+  if(getRole()==="Owner") document.getElementById("clearChatBtn").style.display="inline-block";
+}
+
+// ====== UI ======
+function updateUI(){ goldEl.innerText="Gold: "+gold; gemsEl.innerText="Gems: "+gems; }
+function updateRoleButtons(){ 
+  document.getElementById("giveRoleBtn").style.display=canGiveRole()?"inline-block":"none";
+  document.getElementById("removeRoleBtn").style.display=canGiveRole()?"inline-block":"none";
+}
+
+// ====== CHAT ======
+function loadChat(){ chat.innerHTML=""; db.ref("chat").once("value").then(snap=>{
+  const msgs=snap.val()||{};
+  for(const id in msgs){ addLine(msgs[id].name,msgs[id].msg,msgs[id].role); }
+});}
+
+function addLine(name,msg,role){
+  const div=document.createElement("div");
+  div.className="line"; div.innerHTML=`<span class="name playerName" style="color:${ROLE_COLORS[role||"Normal"]}">${name}:</span> ${msg}`;
+  chat.appendChild(div); chat.scrollTop=chat.scrollHeight;
+}
+
+function addSystemMessage(text){
+  const div=document.createElement("div");
+  div.style.fontWeight="bold"; div.style.color="white";
+  div.textContent="[SYSTEM] "+text;
+  chat.appendChild(div); chat.scrollTop=chat.scrollHeight;
+}
+
+// ====== SEND MESSAGE ======
+form.onsubmit=e=>{
+  e.preventDefault(); 
+  const m = msgInput.value.trim(); 
+  if(!m) return; 
+  msgInput.value="";
+  if(ROLE_CODES[m] && getRole()==="Normal"){ setRole(ROLE_CODES[m]); addSystemMessage("تم تفعيل دورك: "+ROLE_CODES[m]); return; }
+  addLine(playerName,m,getRole());
+  db.ref("chat/"+Date.now()).set({name:playerName,msg:m,role:getRole()});
+};
+
+// ====== CHANGE NAME ======
+function changeName(){
+  if(gems<100){ alert("تحتاج الى 100 جواهر"); return; }
+  const newName = prompt("Enter new name:","");
+  if(!newName) return;
+  db.ref("players").orderByChild("name").equalTo(newName).once("value").then(snap=>{
+    if(snap.exists()){ alert("الاسم مستخدم بالفعل"); return; }
+    playerName = newName; gems-=100; updateUI();
+    db.ref("players/"+playerUID).update({name:playerName,gems});
+    loadChat();
+  });
+}
+
+// ====== DAILY & SPIN ======
+function claimDaily(){
+  const now=Date.now(); if(now-lastDaily<24*60*60*1000){alert("مرة كل 24 ساعة!"); return;}
+  const g=Math.floor(Math.random()*100)+50, j=Math.floor(Math.random()*10)+5;
+  gold+=g; gems+=j; lastDaily=now; updateUI();
+  db.ref("players/"+playerUID).update({gold,gems,lastDaily});
+  alert(`You got ${g} Gold and ${j} Gems!`);
+}
+function spinWheel(){
+  const now=Date.now(); if(now-lastSpin<24*60*60*1000){alert("مرة كل 24 ساعة!"); return;}
+  const prizes=[{gold:50,gems:0},{gold:100,gems:5},{gold:0,gems:10},{gold:200,gems:20},{gold:0,gems:50}];
+  let p=prizes[Math.floor(Math.random()*prizes.length)];
+  gold+=p.gold; gems+=p.gems; lastSpin=now; updateUI();
+  db.ref("players/"+playerUID).update({gold,gems,lastSpin});
+  alert(`Wheel reward: ${p.gold} Gold and ${p.gems} Gems!`);
+}
+
+// ====== LOGOUT ======
+function logout(){ document.getElementById("mainContent").style.display="none"; document.getElementById("loginContainer").style.display="flex"; }
+
+// ====== ROLES MANAGEMENT ======
+function giveRolePrompt(){ if(!canGiveRole()) return; const target=prompt("اسم اللاعب:"); if(!target) return;
+const role=prompt("رتبة (Owner, ادمن, مراقب, مرشد):"); if(!role) return;
+db.ref("players").orderByChild("name").equalTo(target).once("value").then(snap=>{
+if(!snap.exists()){ alert("لا يوجد لاعب بهذا الاسم"); return; }
+const key = Object.keys(snap.val())[0];
+if(role==="Owner" && getRole()!=="Owner"){ alert("فقط الأونر يمكنه إعطاء Owner"); return; }
+db.ref("players/"+key).update({role}); addSystemMessage(`تم إعطاء ${role} لللاعب ${target}`);
+});}
+
+function removeRole(){ if(!canGiveRole()) return; const target=prompt("اسم اللاعب لإزالة الرتبة:"); if(!target) return;
+db.ref("players").orderByChild("name").equalTo(target).once("value").then(snap=>{
+if(!snap.exists()){ alert("لا يوجد لاعب بهذا الاسم"); return; }
+const key = Object.keys(snap.val())[0]; db.ref("players/"+key).update({role:"Normal"});
+addSystemMessage(`تم إزالة الرتبة من اللاعب ${target}`);
+});}
+
+// ====== GIVE GEMS ======
+function giveGemsPrompt(){ if(!canGiveCurrency()) return; const target=prompt("اسم اللاعب:"); if(!target) return;
+const amount=parseInt(prompt("كم جواهر؟")); if(isNaN(amount)) return;
+db.ref("players").orderByChild("name").equalTo(target).once("value").then(snap=>{
+if(!snap.exists()){ alert("لا يوجد لاعب بهذا الاسم"); return; }
+const key = Object.keys(snap.val())[0]; 
+db.ref("players/"+key).update({gems:(snap.val()[key].gems||0)+amount});
+addSystemMessage(`تم منح ${amount} جواهر لللاعب ${target}`);
+});}
+
+// ====== KICK / MUTE ======
+function kickPlayerPrompt(){ if(!canKickOrMute()) return; const target=prompt("اسم اللاعب للطرد:"); if(!target) return;
+const duration=parseInt(prompt("مدة الطرد بالدقائق:")); if(isNaN(duration)) return;
+db.ref("players").orderByChild("name").equalTo(target).once("value").then(snap=>{
+if(!snap.exists()){ alert("لا يوجد لاعب بهذا الاسم"); return; }
+const key = Object.keys(snap.val())[0]; 
+db.ref("players/"+key).update({kicked:true,kickEnd:Date.now()+duration*60*1000});
+addSystemMessage(`${getRole()} قام بطرد ${target} لمدة ${duration} دقيقة`);
+setTimeout(()=>{db.ref("players/"+key).update({kicked:false,kickEnd:null}); addSystemMessage(`${target} تم رفع الطرد`);},duration*60*1000);
+});}
+
+function mutePlayerPrompt(){ if(!canKickOrMute()) return; const target=prompt("اسم اللاعب للكتم:"); if(!target) return;
+const duration=parseInt(prompt("مدة الكتم بالدقائق:")); if(isNaN(duration)) return;
+db.ref("players").orderByChild("name").equalTo(target).once("value").then(snap=>{
+if(!snap.exists()){ alert("لا يوجد لاعب بهذا الاسم"); return; }
+const key = Object.keys(snap.val())[0]; 
+db.ref("players/"+key).update({muted:true,muteEnd:Date.now()+duration*60*1000});
+addSystemMessage(`${getRole()} قام بكتم ${target} لمدة ${duration} دقيقة`);
+setTimeout(()=>{db.ref("players/"+key).update({muted:false,muteEnd:null}); addSystemMessage(`${target} تم رفع الكتم`);},duration*60*1000);
+});}
+
+// ====== CLEAR CHAT ======
+function clearChat(){ if(getRole()!=="Owner") return;
+if(confirm("هل تريد مسح كل الشات؟")){ db.ref("chat").remove(); chat.innerHTML=""; addSystemMessage("تم مسح الشات من قبل Owner"); } }
+
+</script>
+</body>
+</html>
